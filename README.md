@@ -61,7 +61,7 @@ Para mudar um limite em um nobreak só, sobrescreva a macro na aba **Macros** do
 ## Instalação
 
 1. **Na placa SNMP do nobreak** (interface web): habilite SNMP, cadastre o IP do Zabbix server/proxy em *SNMP Access* e defina uma community com permissão de leitura.
-2. **No Zabbix:** *Data collection → Templates → Import* → `template_delta_ups_snmp_enxuto.yaml`.
+2. **No Zabbix:** *Data collection → Templates → Import* → `template_delta_ups_snmpv1`.
 3. Crie o host com **interface SNMP** (IP da placa, porta 161, **SNMPv2**, community `{$SNMP_COMMUNITY}`) e crie a macro `{$SNMP_COMMUNITY}` no host com a community da placa.
 4. Vincule o template **Delta UPS by SNMP**.
 5. Opcional: na aba **Inventory** do host, escolha **Automatic** para preencher fabricante, modelo e firmware.
