@@ -1,0 +1,1565 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 3dcd5bbe90534f9e8eb5c2d53756af63
+      name: Templates/Power
+  templates:
+    - uuid: 8805fa25d2044b76ad9a870adbd8387b
+      template: 'Delta UPS by SNMP'
+      name: 'Delta UPS by SNMP'
+      description: |
+        Template para nobreaks Delta (testado para RT Gen2 5/6/8/10 kVA, ex.: UPS103R2RT2N035) com placa Mini SNMP IPv6 / SNMP IPv6 (InsightPower).
+        
+        Usa somente a UPS-MIB padrão (RFC1628, 1.3.6.1.2.1.33) com OIDs numéricos: NÃO é preciso instalar arquivos MIB no Zabbix server/proxy.
+        
+        Configuração:
+        1. Na placa SNMP do nobreak (interface web): habilite SNMP, cadastre o IP do Zabbix server/proxy em "SNMP Access" e defina a community (ou usuário SNMPv3).
+        2. No Zabbix: crie o host com interface SNMP (porta 161), versão v2c (recomendado) ou v3, community {$SNMP_COMMUNITY}.
+        3. Vincule este template e ajuste as macros se necessário.
+        
+        Fases (entrada, saída, bypass) são descobertas via LLD, então serve para modelos monofásicos e trifásicos.
+        Valores em 0,1 (Hz, A, V DC) já são convertidos por pré-processamento.
+        
+        MIBs usadas: UPS-MIB (RFC1628), SNMPv2-MIB.
+        Versão do Zabbix: 7.0.
+      groups:
+        - name: Templates/Power
+      items:
+        - uuid: 5f37d81e7b454810ad37628b92718fc1
+          name: 'Contato (sysContact)'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.1.4.0]'
+          key: 'system.contact[sysContact.0]'
+          delay: 15m
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: SNMPv2-MIB
+            Contato configurado na placa SNMP.
+          inventory_link: CONTACT
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 12h
+          tags:
+            - tag: component
+              value: system
+        - uuid: 96c49a9c88c94b518f7082b8f9f571c2
+          name: 'Descrição do sistema (sysDescr)'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.1.1.0]'
+          key: 'system.descr[sysDescr.0]'
+          delay: 15m
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: SNMPv2-MIB
+            Descrição do agente SNMP.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 12h
+          tags:
+            - tag: component
+              value: system
+        - uuid: 2958d8e49c2745edba1b70ef4747dfdb
+          name: 'Localização (sysLocation)'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.1.6.0]'
+          key: 'system.location[sysLocation.0]'
+          delay: 15m
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: SNMPv2-MIB
+            Localização física configurada na placa SNMP.
+          inventory_link: LOCATION
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 12h
+          tags:
+            - tag: component
+              value: system
+        - uuid: 1a413cb692b54581acd70ce6206a3617
+          name: 'Nome do sistema (sysName)'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.1.5.0]'
+          key: 'system.name[sysName.0]'
+          delay: 15m
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: SNMPv2-MIB
+            Nome administrativo configurado na placa SNMP.
+          inventory_link: NAME
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 12h
+          tags:
+            - tag: component
+              value: system
+        - uuid: b5e91880939e459cbd2f85cd9a7a85ce
+          name: 'Uptime da placa SNMP'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.1.3.0]'
+          key: 'system.net.uptime[sysUpTime.0]'
+          trends: '0'
+          units: uptime
+          description: |
+            MIB: SNMPv2-MIB
+            Tempo desde a última reinicialização da placa de rede (Mini SNMP IPv6).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.01'
+          tags:
+            - tag: component
+              value: system
+          triggers:
+            - uuid: 7ac76e3b03e24199be990c08330a0cd5
+              expression: 'last(/Delta UPS by SNMP/system.net.uptime[sysUpTime.0])<10m'
+              name: 'Delta UPS: Placa SNMP foi reiniciada'
+              event_name: 'Delta UPS: Placa SNMP foi reiniciada (uptime < 10m)'
+              priority: WARNING
+              description: 'A placa de gerenciamento reiniciou. Pode indicar queda total do nobreak, troca de firmware ou reset manual.'
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 8ff440dca9d042b7b20ed244d1a60496
+          name: 'Alarmes: lista ativa'
+          type: DEPENDENT
+          key: ups.alarms.active
+          delay: '0'
+          value_type: CHAR
+          trends: '0'
+          description: 'Nomes dos alarmes ativos (upsWellKnownAlarms do RFC1628) separados por vírgula, ou "none". Alarmes proprietários aparecem como OID.'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  // Converte a tabela upsAlarmTable (walk) em lista de nomes de alarme RFC1628.
+                  var names = {
+                      '1': 'BatteryBad', '2': 'OnBattery', '3': 'LowBattery', '4': 'DepletedBattery',
+                      '5': 'TempBad', '6': 'InputBad', '7': 'OutputBad', '8': 'OutputOverload',
+                      '9': 'OnBypass', '10': 'BypassBad', '11': 'OutputOffAsRequested', '12': 'UpsOffAsRequested',
+                      '13': 'ChargerFailed', '14': 'UpsOutputOff', '15': 'UpsSystemOff', '16': 'FanFailure',
+                      '17': 'FuseFailure', '18': 'GeneralFault', '19': 'DiagnosticTestFailed', '20': 'CommunicationsLost',
+                      '21': 'AwaitingPower', '22': 'ShutdownPending', '23': 'ShutdownImminent', '24': 'TestInProgress'
+                  };
+                  var descrColumn = '1.3.6.1.2.1.33.1.6.2.1.2.';
+                  var wellKnown = /^\.?1\.3\.6\.1\.2\.1\.33\.1\.6\.3\.(\d+)$/;
+                  var out = [];
+                  var lines = String(value).split(/\r?\n/);
+                  
+                  for (var i = 0; i < lines.length; i++) {
+                      var sep = lines[i].indexOf(' = ');
+                      if (sep < 0) {
+                          continue;
+                      }
+                      var oid = lines[i].substring(0, sep).replace(/^\./, '');
+                      if (oid.indexOf(descrColumn) !== 0) {
+                          continue;
+                      }
+                      var v = lines[i].substring(sep + 3).replace(/^OID:\s*/, '').replace(/^\s+|\s+$/g, '');
+                      var m = v.match(wellKnown);
+                      var name = (m !== null && names.hasOwnProperty(m[1])) ? names[m[1]] : v;
+                      if (out.indexOf(name) < 0) {
+                          out.push(name);
+                      }
+                  }
+                  
+                  return out.length > 0 ? out.join(', ') : 'none';
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: ups.alarms.walk
+          tags:
+            - tag: component
+              value: alarm
+          triggers:
+            - uuid: 6f5e426230bc41f79c9891000ba7d42f
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","BatteryBad")=1'
+              name: 'Delta UPS: Bateria com defeito / precisa ser substituída'
+              priority: HIGH
+              description: 'upsAlarmBatteryBad: uma ou mais baterias precisam ser substituídas.'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 7905b82648e04fd48080d0d72978ccea
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","BypassBad")=1'
+              name: 'Delta UPS: Bypass fora de tolerância'
+              priority: WARNING
+              description: upsAlarmBypassBad.
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 4be8d5039b3d47d1a757a8c3b45059f2
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","ShutdownPending")=1'
+              name: 'Delta UPS: Desligamento agendado/pendente'
+              priority: HIGH
+              description: upsAlarmShutdownPending.
+              dependencies:
+                - name: 'Delta UPS: Desligamento iminente'
+                  expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","ShutdownImminent")=1'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 3ea4a2ac2e9b469cbb03077470db4519
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","ShutdownImminent")=1'
+              name: 'Delta UPS: Desligamento iminente'
+              priority: DISASTER
+              description: 'upsAlarmShutdownImminent: o nobreak vai desligar a saída em instantes.'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 42d5b6fc59324fe39256b24647f68203
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","FuseFailure")=1'
+              name: 'Delta UPS: Falha de fusível'
+              priority: HIGH
+              description: upsAlarmFuseFailure.
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 055e4846173149ed91fdbfec015e1f60
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","FanFailure")=1'
+              name: 'Delta UPS: Falha de ventilador'
+              priority: AVERAGE
+              description: upsAlarmFanFailure.
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 356e90cad7824d4d8c8556c42289be2b
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","GeneralFault")=1'
+              name: 'Delta UPS: Falha geral do nobreak'
+              priority: HIGH
+              description: 'upsAlarmGeneralFault: veja o código de erro no display/log do nobreak.'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 7a9f95a38cad46e2857f65793729166a
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","ChargerFailed")=1'
+              name: 'Delta UPS: Falha no carregador de baterias'
+              priority: HIGH
+              description: upsAlarmChargerFailed.
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 08a3ee37578244e7bc587b8b68ca696c
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","CommunicationsLost")=1'
+              name: 'Delta UPS: Placa SNMP sem comunicação com o nobreak'
+              priority: HIGH
+              description: 'upsAlarmCommunicationsLost: a placa responde na rede mas não conversa com o nobreak; os dados coletados não são confiáveis.'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 671d4f7385024d23b7c7210a70849348
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","InputBad")=1'
+              name: 'Delta UPS: Rede elétrica de entrada fora de tolerância'
+              priority: AVERAGE
+              description: upsAlarmInputBad.
+              dependencies:
+                - name: 'Delta UPS: Operando em bateria'
+                  expression: 'last(/Delta UPS by SNMP/ups.output.source)=5'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: ed4d232d4cc04e82b2d1ab2a23af9208
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","OutputBad")=1'
+              name: 'Delta UPS: Saída fora de tolerância'
+              priority: HIGH
+              description: upsAlarmOutputBad.
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: b329f786424c4bba9a41a559de92d88f
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","OutputOverload")=1'
+              name: 'Delta UPS: Sobrecarga na saída'
+              priority: HIGH
+              description: 'upsAlarmOutputOverload: a carga excede a capacidade do nobreak (105-125% suporta 2 min; 126-150% 30 s).'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: f65c2f04341a4ceab3240ff3ace2fd38
+              expression: 'find(/Delta UPS by SNMP/ups.alarms.active,#1,"like","TempBad")=1'
+              name: 'Delta UPS: Temperatura fora da faixa'
+              priority: AVERAGE
+              description: upsAlarmTempBad.
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 2c08f7d622e34b2b9a33cd7788d43452
+          name: 'Alarmes: quantidade ativa'
+          type: DEPENDENT
+          key: ups.alarms.present
+          delay: '0'
+          description: |
+            MIB: UPS-MIB
+            upsAlarmsPresent: número de alarmes ativos.
+          preprocessing:
+            - type: SNMP_WALK_VALUE
+              parameters:
+                - 1.3.6.1.2.1.33.1.6.1.0
+                - '0'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          master_item:
+            key: ups.alarms.walk
+          tags:
+            - tag: component
+              value: alarm
+        - uuid: dfdb486bd46e427dbcab65ba606f2797
+          name: 'Alarmes: walk bruto'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.6]'
+          key: ups.alarms.walk
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          description: 'Coleta upsAlarmsPresent e upsAlarmTable (UPS-MIB::upsAlarm) em uma única requisição. Item mestre (sem histórico).'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: cf2778afd79647d0ad5fcc8d94ac3cf5
+          name: 'Bateria: carga'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.4.0]'
+          key: ups.battery.capacity
+          value_type: FLOAT
+          units: '%'
+          description: |
+            MIB: UPS-MIB
+            upsEstimatedChargeRemaining: carga estimada restante, em % da capacidade total.
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 8472fba3eecc4541baad07a15c839c6f
+              expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.WARN}'
+              name: 'Delta UPS: Carga da bateria baixa'
+              event_name: 'Delta UPS: Carga da bateria baixa (< {$UPS.BATTERY.CAPACITY.MIN.WARN}%)'
+              opdata: 'Carga atual: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Normal logo após uma queda de energia enquanto a bateria recarrega. Se persistir com o nobreak em rede, verifique carregador/baterias.'
+              dependencies:
+                - name: 'Delta UPS: Carga da bateria criticamente baixa'
+                  expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+              tags:
+                - tag: scope
+                  value: capacity
+            - uuid: 4778b30b9c91454eb254a2a226f55f3a
+              expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+              name: 'Delta UPS: Carga da bateria criticamente baixa'
+              event_name: 'Delta UPS: Carga da bateria criticamente baixa (< {$UPS.BATTERY.CAPACITY.MIN.CRIT}%)'
+              opdata: 'Carga atual: {ITEM.LASTVALUE1}'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: 1a9a8524b01f4c7696866500579b2e7c
+          name: 'Bateria: corrente'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.6.0]'
+          key: ups.battery.current
+          value_type: FLOAT
+          units: A
+          description: |
+            MIB: UPS-MIB
+            upsBatteryCurrent: corrente da bateria (valor do agente em 0,1 A DC).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: battery
+        - uuid: 40729779e40445d0b662df90f2fc33df
+          name: 'Bateria: autonomia estimada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.3.0]'
+          key: ups.battery.runtime
+          units: s
+          description: |
+            MIB: UPS-MIB
+            upsEstimatedMinutesRemaining: autonomia estimada com a carga atual (convertida de minutos para segundos).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '60'
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 3501f2787d494e7d9e1f14b30b780844
+              expression: 'max(/Delta UPS by SNMP/ups.battery.runtime,{$TIME.PERIOD})<{$UPS.BATTERY.RUNTIME.MIN.WARN}'
+              name: 'Delta UPS: Autonomia estimada baixa'
+              event_name: 'Delta UPS: Autonomia estimada baixa (< {$UPS.BATTERY.RUNTIME.MIN.WARN}s por {$TIME.PERIOD})'
+              opdata: 'Autonomia: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Com a carga atual, a autonomia estimada está abaixo do mínimo. Reduza a carga ou verifique as baterias.'
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: 17eed29a15cb4bd89c84d4c1fe86f803
+          name: 'Bateria: tempo em bateria'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.2.0]'
+          key: ups.battery.seconds_on_battery
+          units: s
+          description: |
+            MIB: UPS-MIB
+            upsSecondsOnBattery: tempo desde a transferência para bateria (0 quando não está em bateria).
+          tags:
+            - tag: component
+              value: battery
+        - uuid: bf04899391634eb2a05b8e9043c97c3e
+          name: 'Bateria: status'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.1.0]'
+          key: ups.battery.status
+          description: |
+            MIB: UPS-MIB
+            upsBatteryStatus: unknown(1), batteryNormal(2), batteryLow(3), batteryDepleted(4).
+            batteryLow = o nobreak não conseguirá sustentar a carga por mais que upsConfigLowBattTime.
+            batteryDepleted = o nobreak não sustentará a carga se a rede falhar.
+          valuemap:
+            name: 'UPS-MIB::upsBatteryStatus'
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: bfed03fda3c84dd6a3944cd002877932
+              expression: 'last(/Delta UPS by SNMP/ups.battery.status)=3'
+              name: 'Delta UPS: Bateria baixa'
+              priority: HIGH
+              description: 'Autonomia restante abaixo do limite de bateria baixa configurado no nobreak.'
+              dependencies:
+                - name: 'Delta UPS: Bateria esgotada'
+                  expression: 'last(/Delta UPS by SNMP/ups.battery.status)=4'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 6129c2852729480fbb2fba07896b9b5e
+              expression: 'last(/Delta UPS by SNMP/ups.battery.status)=4'
+              name: 'Delta UPS: Bateria esgotada'
+              priority: DISASTER
+              description: 'A bateria está esgotada: o nobreak não conseguirá manter a carga.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: d630c06591d9477f95dc1909dc7746f9
+          name: 'Bateria: temperatura'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.7.0]'
+          key: ups.battery.temperature
+          value_type: FLOAT
+          units: °C
+          description: |
+            MIB: UPS-MIB
+            upsBatteryTemperature: temperatura ambiente na bateria ou próxima a ela.
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 8c6380a2115143edb574c4142fe0ed4f
+              expression: 'min(/Delta UPS by SNMP/ups.battery.temperature,{$TIME.PERIOD})>{$UPS.BATTERY.TEMP.MAX.WARN}'
+              name: 'Delta UPS: Temperatura da bateria alta'
+              event_name: 'Delta UPS: Temperatura da bateria alta (> {$UPS.BATTERY.TEMP.MAX.WARN}°C por {$TIME.PERIOD})'
+              opdata: 'Temperatura: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Temperatura elevada reduz a vida útil das baterias. O manual indica derating acima de 40°C.'
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 6dbb847378c94b02a18fda01a827d169
+          name: 'Bateria: tensão'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.5.0]'
+          key: ups.battery.voltage
+          value_type: FLOAT
+          units: V
+          description: |
+            MIB: UPS-MIB
+            upsBatteryVoltage: tensão do banco de baterias (valor do agente em 0,1 V DC).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: battery
+        - uuid: c8bf372b2c5247dca0c535aeae8d90dc
+          name: 'Bypass: frequência'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.5.1.0]'
+          key: ups.bypass.frequency
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsBypassFrequency (valor do agente em 0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: bypass
+        - uuid: e8b1ad55d59c4bc8983198cbd191fece
+          name: 'Bypass: walk bruto da tabela'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.5.3.1]'
+          key: ups.bypass.walk
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          description: 'Item mestre (sem histórico) usado pelos protótipos da descoberta de fases.'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: ea7d933466314557af8b62902409312a
+          name: 'Nominal: frequência de entrada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.2.0]'
+          key: ups.config.input.frequency
+          delay: 1h
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsConfigInputFreq (0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 90d817051bd9409c97d7616bf1805d57
+          name: 'Nominal: tensão de entrada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.1.0]'
+          key: ups.config.input.voltage
+          delay: 1h
+          units: V
+          description: |
+            MIB: UPS-MIB
+            upsConfigInputVoltage.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 6d4fe20a40554dc185443e30b321d618
+          name: 'Nominal: limite de bateria baixa'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.7.0]'
+          key: ups.config.low_batt_time
+          delay: 1h
+          units: s
+          description: |
+            MIB: UPS-MIB
+            upsConfigLowBattTime (minutos, convertido para segundos).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '60'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 721117a28f7040168d2432472c601211
+          name: 'Nominal: frequência de saída'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.4.0]'
+          key: ups.config.output.frequency
+          delay: 1h
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputFreq (0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 004148a073fe462999738461c14fac82
+          name: 'Nominal: potência ativa'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.6.0]'
+          key: ups.config.output.power
+          delay: 1h
+          units: W
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputPower.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 64f4298d62e8428281a42c4e3ff1a0cc
+          name: 'Nominal: potência aparente'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.5.0]'
+          key: ups.config.output.va
+          delay: 1h
+          units: VA
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputVA.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: d038c4f729044e6ea0f78404eb17a670
+          name: 'Nominal: tensão de saída'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.3.0]'
+          key: ups.config.output.voltage
+          delay: 1h
+          units: V
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputVoltage.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 218a03a689f34683ab4214e690b7b97a
+          name: 'Firmware da placa SNMP'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.4.0]'
+          key: ups.ident.agent_firmware
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentAgentSoftwareVersion: versão de firmware da placa de gerenciamento.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 63b90b4356804ac7a0d8d29cca6d66e9
+          name: 'Firmware do nobreak'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.3.0]'
+          key: ups.ident.firmware
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentUPSSoftwareVersion: versão de firmware do nobreak.
+          inventory_link: SOFTWARE
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 0d6c2658bb064051932c4792648e9b7f
+          name: Fabricante
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.1.0]'
+          key: ups.ident.manufacturer
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentManufacturer: nome do fabricante do nobreak.
+          inventory_link: VENDOR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 40385bf849424fdea64c5fc2f8351860
+          name: Modelo
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.2.0]'
+          key: ups.ident.model
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentModel: modelo do nobreak.
+          inventory_link: MODEL
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 5fcd0fea18bb4ceca6579ef298249ce5
+          name: 'Nome do nobreak'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.5.0]'
+          key: ups.ident.name
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentName: nome atribuído ao nobreak.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 8e0ac8e0fdb34b888408e71d402711d2
+          name: 'Entrada: eventos de falha da rede'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.3.1.0]'
+          key: ups.input.line_bads
+          description: |
+            MIB: UPS-MIB
+            upsInputLineBads: quantidade de vezes que a entrada saiu da tolerância (por intervalo de coleta).
+          preprocessing:
+            - type: SIMPLE_CHANGE
+              parameters:
+                - ''
+          tags:
+            - tag: component
+              value: input
+        - uuid: d7c0c91ae0a945dc83c486383864fa73
+          name: 'Entrada: número de fases'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.3.2.0]'
+          key: ups.input.num_lines
+          delay: 1h
+          description: |
+            MIB: UPS-MIB
+            upsInputNumLines.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: input
+        - uuid: 5b9ff595fa584d148a0734d604f08821
+          name: 'Entrada: walk bruto da tabela'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.3.3.1]'
+          key: ups.input.walk
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          description: 'Item mestre (sem histórico) usado pelos protótipos da descoberta de fases.'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: 686d32c04802468783e66b3d20faecb1
+          name: 'Saída: frequência'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.4.2.0]'
+          key: ups.output.frequency
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsOutputFrequency (valor do agente em 0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: output
+        - uuid: b996cd3851904b8aa980ab8634dc13ad
+          name: 'Saída: número de fases'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.4.3.0]'
+          key: ups.output.num_lines
+          delay: 1h
+          description: |
+            MIB: UPS-MIB
+            upsOutputNumLines.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: output
+        - uuid: 4bc7a6eab3e54173819d3ffde27831d4
+          name: 'Saída: fonte de energia'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.4.1.0]'
+          key: ups.output.source
+          delay: 30s
+          description: |
+            MIB: UPS-MIB
+            upsOutputSource: other(1), none(2), normal(3), bypass(4), battery(5), booster(6), reducer(7).
+          valuemap:
+            name: 'UPS-MIB::upsOutputSource'
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1h
+          tags:
+            - tag: component
+              value: output
+          triggers:
+            - uuid: f7c336bf51ed4056ba839a28387d5850
+              expression: 'last(/Delta UPS by SNMP/ups.output.source)=5'
+              name: 'Delta UPS: Operando em bateria'
+              priority: HIGH
+              description: 'Falha ou instabilidade da rede elétrica: o nobreak está alimentando as cargas pela bateria. Acompanhe a carga e a autonomia da bateria.'
+              tags:
+                - tag: scope
+                  value: availability
+            - uuid: 9d6b15b284544b53a502c92e0ebcf77c
+              expression: 'last(/Delta UPS by SNMP/ups.output.source)=4'
+              name: 'Delta UPS: Operando em bypass'
+              priority: AVERAGE
+              description: 'As cargas estão ligadas direto na rede, sem proteção do inversor (bypass manual, sobrecarga ou falha interna).'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: e138f7de5c614047a7eec91ff3eca0ed
+              expression: 'last(/Delta UPS by SNMP/ups.output.source)=2'
+              name: 'Delta UPS: Saída sem alimentação'
+              priority: DISASTER
+              description: 'O nobreak informa que não há fonte alimentando a saída (saída desligada). As cargas estão sem energia.'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: b9af01d344e4467c81a73ff08126a665
+          name: 'Saída: walk bruto da tabela'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.4.4.1]'
+          key: ups.output.walk
+          history: '0'
+          value_type: TEXT
+          trends: '0'
+          description: 'Item mestre (sem histórico) usado pelos protótipos da descoberta de fases.'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: 476a77a5e12842c897372a5562d20edb
+          name: 'Autoteste: resultado do último teste'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.7.3.0]'
+          key: ups.test.result
+          delay: 5m
+          description: |
+            MIB: UPS-MIB
+            upsTestResultsSummary: donePass(1), doneWarning(2), doneError(3), aborted(4), inProgress(5), noTestsInitiated(6).
+          valuemap:
+            name: 'UPS-MIB::upsTestResultsSummary'
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: cf956cf699934e4db401bf3e554debc8
+              expression: 'last(/Delta UPS by SNMP/ups.test.result)=2'
+              name: 'Delta UPS: Último autoteste terminou com aviso'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: a2ef9b1625bc480e840e95711cbb6d75
+              expression: 'last(/Delta UPS by SNMP/ups.test.result)=3'
+              name: 'Delta UPS: Último autoteste terminou com erro'
+              priority: AVERAGE
+              description: 'O último teste de bateria/diagnóstico falhou. Verifique as baterias e o log de eventos do nobreak.'
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: e3b8f59af2614ea2bf248738ae8e3b45
+          name: 'Disponibilidade do agente SNMP'
+          type: INTERNAL
+          key: 'zabbix[host,snmp,available]'
+          description: 'Disponibilidade das verificações SNMP (0 = indisponível, 1 = disponível, 2 = desconhecido).'
+          valuemap:
+            name: zabbix.host.available
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 6h
+          tags:
+            - tag: component
+              value: health
+            - tag: component
+              value: network
+          triggers:
+            - uuid: 8dc68fdf4a064d0cbfa82fa223dce653
+              expression: 'max(/Delta UPS by SNMP/zabbix[host,snmp,available],{$SNMP.TIMEOUT})=0'
+              name: 'Delta UPS: Sem coleta de dados SNMP'
+              opdata: 'Estado atual: {ITEM.LASTVALUE1}'
+              priority: WARNING
+              description: 'A placa SNMP do nobreak não responde. Verifique rede, IP, community/credenciais SNMPv3 e se o SNMP está habilitado na placa.'
+              tags:
+                - tag: scope
+                  value: availability
+      discovery_rules:
+        - uuid: 00755d12ff3d4d799653031a426e5798
+          name: 'Descoberta de fases de bypass'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.5.3.1.2]'
+          key: ups.bypass.discovery
+          delay: 1h
+          description: 'Descobre as fases de bypass pela coluna upsBypassVoltage.'
+          item_prototypes:
+            - uuid: 56432deb0ea04844a0bcf4422bdba658
+              name: 'Bypass L{#SNMPINDEX}: corrente'
+              type: DEPENDENT
+              key: 'ups.bypass.current[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: A
+              description: 'upsBypassCurrent (0,1 A RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.5.3.1.3.{#SNMPINDEX}'
+                    - '0'
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              master_item:
+                key: ups.bypass.walk
+              tags:
+                - tag: component
+                  value: bypass
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: 0cff1219ffb3491c96a7e53ed4e99d34
+              name: 'Bypass L{#SNMPINDEX}: potência'
+              type: DEPENDENT
+              key: 'ups.bypass.power[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: W
+              description: 'upsBypassPower (W).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.5.3.1.4.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.bypass.walk
+              tags:
+                - tag: component
+                  value: bypass
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: 1d953d10965342ebb18d28f2f3abb15a
+              name: 'Bypass L{#SNMPINDEX}: tensão'
+              type: DEPENDENT
+              key: 'ups.bypass.voltage[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: V
+              description: 'upsBypassVoltage (V RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.5.3.1.2.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.bypass.walk
+              tags:
+                - tag: component
+                  value: bypass
+                - tag: line
+                  value: '{#SNMPINDEX}'
+          preprocessing:
+            - type: SNMP_WALK_TO_JSON
+              parameters:
+                - '{#SNMPVALUE}'
+                - 1.3.6.1.2.1.33.1.5.3.1.2
+                - '0'
+        - uuid: a408ce86889146f9833dc9ad3e858386
+          name: 'Descoberta de fases de entrada'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.3.3.1.3]'
+          key: ups.input.discovery
+          delay: 1h
+          description: 'Descobre as fases de entrada pela coluna upsInputVoltage (upsInputLineIndex é not-accessible no RFC1628).'
+          item_prototypes:
+            - uuid: 30ef748f483e41188c4b517d3310a300
+              name: 'Entrada L{#SNMPINDEX}: corrente'
+              type: DEPENDENT
+              key: 'ups.input.current[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: A
+              description: 'upsInputCurrent (0,1 A RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.3.3.1.4.{#SNMPINDEX}'
+                    - '0'
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              master_item:
+                key: ups.input.walk
+              tags:
+                - tag: component
+                  value: input
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: 0b2bbb5bc47143609576bb347f3697dc
+              name: 'Entrada L{#SNMPINDEX}: frequência'
+              type: DEPENDENT
+              key: 'ups.input.frequency[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: Hz
+              description: 'upsInputFrequency (0,1 Hz).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.3.3.1.2.{#SNMPINDEX}'
+                    - '0'
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              master_item:
+                key: ups.input.walk
+              tags:
+                - tag: component
+                  value: input
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: 22f708bf3e47445f8f453854a5786ef8
+              name: 'Entrada L{#SNMPINDEX}: tensão'
+              type: DEPENDENT
+              key: 'ups.input.voltage[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: V
+              description: 'upsInputVoltage (V RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.3.3.1.3.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.input.walk
+              tags:
+                - tag: component
+                  value: input
+                - tag: line
+                  value: '{#SNMPINDEX}'
+          trigger_prototypes:
+            - uuid: df30588f68d24db3b3244944e20bcc83
+              expression: 'last(/Delta UPS by SNMP/ups.config.input.frequency)>0 and abs(avg(/Delta UPS by SNMP/ups.input.frequency[{#SNMPINDEX}],{$TIME.PERIOD})-last(/Delta UPS by SNMP/ups.config.input.frequency))>{$UPS.INPUT.FREQ.DEVIATION.MAX}'
+              name: 'Delta UPS: Entrada L{#SNMPINDEX}: frequência fora da faixa'
+              event_name: 'Delta UPS: Entrada L{#SNMPINDEX}: frequência fora da faixa (±{$UPS.INPUT.FREQ.DEVIATION.MAX} Hz do nominal por {$TIME.PERIOD})'
+              opdata: 'Atual: {ITEM.LASTVALUE2}, nominal: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              dependencies:
+                - name: 'Delta UPS: Operando em bateria'
+                  expression: 'last(/Delta UPS by SNMP/ups.output.source)=5'
+              tags:
+                - tag: scope
+                  value: notice
+            - uuid: 6e9518e9e8024679b827d8e1d0a1d9c3
+              expression: 'last(/Delta UPS by SNMP/ups.config.input.voltage)>0 and abs(avg(/Delta UPS by SNMP/ups.input.voltage[{#SNMPINDEX}],{$TIME.PERIOD})-last(/Delta UPS by SNMP/ups.config.input.voltage))>last(/Delta UPS by SNMP/ups.config.input.voltage)*{$UPS.INPUT.VOLT.DEVIATION.MAX}/100'
+              name: 'Delta UPS: Entrada L{#SNMPINDEX}: tensão fora da faixa'
+              event_name: 'Delta UPS: Entrada L{#SNMPINDEX}: tensão fora da faixa (±{$UPS.INPUT.VOLT.DEVIATION.MAX}% do nominal por {$TIME.PERIOD})'
+              opdata: 'Atual: {ITEM.LASTVALUE2}, nominal: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              dependencies:
+                - name: 'Delta UPS: Operando em bateria'
+                  expression: 'last(/Delta UPS by SNMP/ups.output.source)=5'
+              tags:
+                - tag: scope
+                  value: notice
+          graph_prototypes:
+            - uuid: d29a4b8090ea4b0785849e7ac014fffa
+              name: 'Delta UPS: Entrada L{#SNMPINDEX}: frequência'
+              graph_items:
+                - color: 2774A4
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.input.frequency[{#SNMPINDEX}]'
+            - uuid: 7db068bc20df449e92f3ff44c770f750
+              name: 'Delta UPS: Entrada L{#SNMPINDEX}: tensão'
+              graph_items:
+                - drawtype: BOLD_LINE
+                  color: 1A7C11
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.input.voltage[{#SNMPINDEX}]'
+                - sortorder: '1'
+                  drawtype: DASHED_LINE
+                  color: F63100
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: ups.config.input.voltage
+          preprocessing:
+            - type: SNMP_WALK_TO_JSON
+              parameters:
+                - '{#SNMPVALUE}'
+                - 1.3.6.1.2.1.33.1.3.3.1.3
+                - '0'
+        - uuid: f77ee310504040c5b84c6ecc43d62cf1
+          name: 'Descoberta de fases de saída'
+          type: SNMP_AGENT
+          snmp_oid: 'walk[1.3.6.1.2.1.33.1.4.4.1.2]'
+          key: ups.output.discovery
+          delay: 1h
+          description: 'Descobre as fases de saída pela coluna upsOutputVoltage.'
+          item_prototypes:
+            - uuid: 1b98a19da58145e790f634b2f9816a1c
+              name: 'Saída L{#SNMPINDEX}: corrente'
+              type: DEPENDENT
+              key: 'ups.output.current[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: A
+              description: 'upsOutputCurrent (0,1 A RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.4.4.1.3.{#SNMPINDEX}'
+                    - '0'
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              master_item:
+                key: ups.output.walk
+              tags:
+                - tag: component
+                  value: output
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: 17f7368ee3ba446dbbd606aea893456f
+              name: 'Saída L{#SNMPINDEX}: carga'
+              type: DEPENDENT
+              key: 'ups.output.load[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: '%'
+              description: 'upsOutputPercentLoad: % da capacidade nominal em uso (o maior entre VA e W).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.4.4.1.5.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.output.walk
+              tags:
+                - tag: component
+                  value: output
+                - tag: line
+                  value: '{#SNMPINDEX}'
+              trigger_prototypes:
+                - uuid: 1931834435694baa9a95f3b4fba2433d
+                  expression: 'min(/Delta UPS by SNMP/ups.output.load[{#SNMPINDEX}],{$TIME.PERIOD})>{$UPS.OUTPUT.LOAD.MAX.WARN}'
+                  name: 'Delta UPS: Saída L{#SNMPINDEX}: carga alta'
+                  event_name: 'Delta UPS: Saída L{#SNMPINDEX}: carga alta (> {$UPS.OUTPUT.LOAD.MAX.WARN}% por {$TIME.PERIOD})'
+                  opdata: 'Carga: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'Carga alta reduz a autonomia. Acima de 40°C o nobreak opera com derating para 75%.'
+                  dependencies:
+                    - name: 'Delta UPS: Saída L{#SNMPINDEX}: carga muito alta'
+                      expression: 'min(/Delta UPS by SNMP/ups.output.load[{#SNMPINDEX}],{$TIME.PERIOD})>{$UPS.OUTPUT.LOAD.MAX.CRIT}'
+                  tags:
+                    - tag: scope
+                      value: capacity
+                - uuid: e17a0612d33a424aa35f8365fa8850a6
+                  expression: 'min(/Delta UPS by SNMP/ups.output.load[{#SNMPINDEX}],{$TIME.PERIOD})>{$UPS.OUTPUT.LOAD.MAX.CRIT}'
+                  name: 'Delta UPS: Saída L{#SNMPINDEX}: carga muito alta'
+                  event_name: 'Delta UPS: Saída L{#SNMPINDEX}: carga muito alta (> {$UPS.OUTPUT.LOAD.MAX.CRIT}% por {$TIME.PERIOD})'
+                  opdata: 'Carga: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  tags:
+                    - tag: scope
+                      value: capacity
+            - uuid: 9b32c22d667e45fe93ea58a13468f74e
+              name: 'Saída L{#SNMPINDEX}: potência ativa'
+              type: DEPENDENT
+              key: 'ups.output.power[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: W
+              description: 'upsOutputPower (W).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.4.4.1.4.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.output.walk
+              tags:
+                - tag: component
+                  value: output
+                - tag: line
+                  value: '{#SNMPINDEX}'
+            - uuid: a365f61285f749208e5df8e91b2637d5
+              name: 'Saída L{#SNMPINDEX}: tensão'
+              type: DEPENDENT
+              key: 'ups.output.voltage[{#SNMPINDEX}]'
+              delay: '0'
+              value_type: FLOAT
+              units: V
+              description: 'upsOutputVoltage (V RMS).'
+              preprocessing:
+                - type: SNMP_WALK_VALUE
+                  parameters:
+                    - '1.3.6.1.2.1.33.1.4.4.1.2.{#SNMPINDEX}'
+                    - '0'
+              master_item:
+                key: ups.output.walk
+              tags:
+                - tag: component
+                  value: output
+                - tag: line
+                  value: '{#SNMPINDEX}'
+          trigger_prototypes:
+            - uuid: a223fd839f5a476faeb3a10ffeab3e7d
+              expression: 'last(/Delta UPS by SNMP/ups.config.output.voltage)>0 and abs(avg(/Delta UPS by SNMP/ups.output.voltage[{#SNMPINDEX}],{$TIME.PERIOD})-last(/Delta UPS by SNMP/ups.config.output.voltage))>last(/Delta UPS by SNMP/ups.config.output.voltage)*{$UPS.OUTPUT.VOLT.DEVIATION.MAX}/100'
+              name: 'Delta UPS: Saída L{#SNMPINDEX}: tensão fora da faixa'
+              event_name: 'Delta UPS: Saída L{#SNMPINDEX}: tensão fora da faixa (±{$UPS.OUTPUT.VOLT.DEVIATION.MAX}% do nominal por {$TIME.PERIOD})'
+              opdata: 'Atual: {ITEM.LASTVALUE2}, nominal: {ITEM.LASTVALUE1}'
+              priority: HIGH
+              dependencies:
+                - name: 'Delta UPS: Saída sem alimentação'
+                  expression: 'last(/Delta UPS by SNMP/ups.output.source)=2'
+              tags:
+                - tag: scope
+                  value: notice
+          graph_prototypes:
+            - uuid: 4c48a70023d344039031dddd466ed751
+              name: 'Delta UPS: Saída L{#SNMPINDEX}: carga'
+              ymin_type_1: FIXED
+              ymax_type_1: FIXED
+              graph_items:
+                - drawtype: GRADIENT_LINE
+                  color: F63100
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.output.load[{#SNMPINDEX}]'
+            - uuid: 99b1ee3ebf24457e86481b29622c0161
+              name: 'Delta UPS: Saída L{#SNMPINDEX}: potência e corrente'
+              graph_items:
+                - color: 2774A4
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.output.power[{#SNMPINDEX}]'
+                - sortorder: '1'
+                  color: A54F10
+                  yaxisside: RIGHT
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.output.current[{#SNMPINDEX}]'
+            - uuid: 763ad6ba377f48c89e2bb5b1cd6a2c50
+              name: 'Delta UPS: Saída L{#SNMPINDEX}: tensão'
+              graph_items:
+                - drawtype: BOLD_LINE
+                  color: 1A7C11
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: 'ups.output.voltage[{#SNMPINDEX}]'
+                - sortorder: '1'
+                  drawtype: DASHED_LINE
+                  color: F63100
+                  item:
+                    host: 'Delta UPS by SNMP'
+                    key: ups.config.output.voltage
+          preprocessing:
+            - type: SNMP_WALK_TO_JSON
+              parameters:
+                - '{#SNMPVALUE}'
+                - 1.3.6.1.2.1.33.1.4.4.1.2
+                - '0'
+      tags:
+        - tag: class
+          value: hardware
+        - tag: target
+          value: delta
+        - tag: target
+          value: ups
+      macros:
+        - macro: '{$SNMP.TIMEOUT}'
+          value: 5m
+          description: 'Tempo sem resposta SNMP para disparar "Sem coleta de dados SNMP".'
+        - macro: '{$TIME.PERIOD}'
+          value: 5m
+          description: 'Janela usada nas triggers de média/mínimo (carga, tensão, frequência, temperatura, autonomia).'
+        - macro: '{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+          value: '25'
+          description: 'Carga mínima da bateria (%) para alerta alto.'
+        - macro: '{$UPS.BATTERY.CAPACITY.MIN.WARN}'
+          value: '50'
+          description: 'Carga mínima da bateria (%) para alerta médio.'
+        - macro: '{$UPS.BATTERY.RUNTIME.MIN.WARN}'
+          value: '600'
+          description: 'Autonomia mínima estimada, em segundos.'
+        - macro: '{$UPS.BATTERY.TEMP.MAX.WARN}'
+          value: '40'
+          description: 'Temperatura máxima da bateria (°C).'
+        - macro: '{$UPS.INPUT.FREQ.DEVIATION.MAX}'
+          value: '2'
+          description: 'Desvio máximo da frequência de entrada em relação à nominal (Hz).'
+        - macro: '{$UPS.INPUT.VOLT.DEVIATION.MAX}'
+          value: '10'
+          description: 'Desvio máximo da tensão de entrada em relação à nominal (%).'
+        - macro: '{$UPS.OUTPUT.LOAD.MAX.CRIT}'
+          value: '95'
+          description: 'Carga máxima de saída (%) para alerta alto.'
+        - macro: '{$UPS.OUTPUT.LOAD.MAX.WARN}'
+          value: '80'
+          description: 'Carga máxima de saída (%) para aviso.'
+        - macro: '{$UPS.OUTPUT.VOLT.DEVIATION.MAX}'
+          value: '5'
+          description: 'Desvio máximo da tensão de saída em relação à nominal (%).'
+      dashboards:
+        - uuid: 429f52ac017646e3ba6db7d95bdf3ecc
+          name: 'Delta UPS: Visão geral'
+          pages:
+            - name: 'Visão geral'
+              widgets:
+                - type: graph
+                  name: 'Bateria: carga e autonomia'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Bateria: carga e autonomia'
+                    - type: STRING
+                      name: reference
+                      value: DLUPA
+                - type: graphprototype
+                  name: 'Saída: carga'
+                  'y': '5'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: columns
+                      value: '1'
+                    - type: GRAPH_PROTOTYPE
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Saída L{#SNMPINDEX}: carga'
+                    - type: STRING
+                      name: reference
+                      value: DLUPC
+                    - type: INTEGER
+                      name: rows
+                      value: '1'
+                - type: graphprototype
+                  name: 'Saída: tensão'
+                  'y': '10'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: columns
+                      value: '1'
+                    - type: GRAPH_PROTOTYPE
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Saída L{#SNMPINDEX}: tensão'
+                    - type: STRING
+                      name: reference
+                      value: DLUPE
+                    - type: INTEGER
+                      name: rows
+                      value: '1'
+                - type: graph
+                  name: 'Bateria: tensão e corrente'
+                  x: '36'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Bateria: tensão e corrente'
+                    - type: STRING
+                      name: reference
+                      value: DLUPB
+                - type: graphprototype
+                  name: 'Entrada: tensão'
+                  x: '36'
+                  'y': '5'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: columns
+                      value: '1'
+                    - type: GRAPH_PROTOTYPE
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Entrada L{#SNMPINDEX}: tensão'
+                    - type: STRING
+                      name: reference
+                      value: DLUPD
+                    - type: INTEGER
+                      name: rows
+                      value: '1'
+                - type: graphprototype
+                  name: 'Saída: potência e corrente'
+                  x: '36'
+                  'y': '10'
+                  width: '36'
+                  height: '5'
+                  fields:
+                    - type: INTEGER
+                      name: columns
+                      value: '1'
+                    - type: GRAPH_PROTOTYPE
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Saída L{#SNMPINDEX}: potência e corrente'
+                    - type: STRING
+                      name: reference
+                      value: DLUPF
+                    - type: INTEGER
+                      name: rows
+                      value: '1'
+      valuemaps:
+        - uuid: d65ee6afd4894217949ca63b07389449
+          name: 'UPS-MIB::upsBatteryStatus'
+          mappings:
+            - value: '1'
+              newvalue: Desconhecido
+            - value: '2'
+              newvalue: Normal
+            - value: '3'
+              newvalue: Baixa
+            - value: '4'
+              newvalue: Esgotada
+        - uuid: 3d09761af39b410988956e7b20ff7032
+          name: 'UPS-MIB::upsOutputSource'
+          mappings:
+            - value: '1'
+              newvalue: Outra
+            - value: '2'
+              newvalue: 'Nenhuma (saída desligada)'
+            - value: '3'
+              newvalue: 'Normal (online/inversor)'
+            - value: '4'
+              newvalue: Bypass
+            - value: '5'
+              newvalue: Bateria
+            - value: '6'
+              newvalue: 'Booster (elevando tensão)'
+            - value: '7'
+              newvalue: 'Redutor (reduzindo tensão)'
+        - uuid: 47a8fe0bf1624275af7349a47bae6ef4
+          name: 'UPS-MIB::upsTestResultsSummary'
+          mappings:
+            - value: '1'
+              newvalue: Passou
+            - value: '2'
+              newvalue: 'Concluído com aviso'
+            - value: '3'
+              newvalue: 'Concluído com erro'
+            - value: '4'
+              newvalue: Abortado
+            - value: '5'
+              newvalue: 'Em andamento'
+            - value: '6'
+              newvalue: 'Nenhum teste executado'
+        - uuid: a8229b11be3c43fab5786d4d6cefb52c
+          name: zabbix.host.available
+          mappings:
+            - value: '0'
+              newvalue: indisponível
+            - value: '1'
+              newvalue: disponível
+            - value: '2'
+              newvalue: desconhecido
+  triggers:
+    - uuid: 23741e75eeff4315a0a7b6c794797cdb
+      expression: 'last(/Delta UPS by SNMP/ups.alarms.present)>0 and length(last(/Delta UPS by SNMP/ups.alarms.active))>0'
+      name: 'Delta UPS: Há alarmes ativos no nobreak'
+      event_name: 'Delta UPS: {ITEM.LASTVALUE1} alarme(s) ativo(s): {ITEM.LASTVALUE2}'
+      opdata: '{ITEM.LASTVALUE2}'
+      priority: INFO
+      description: 'Resumo de todos os alarmes da upsAlarmTable (inclusive os que não têm trigger específica).'
+      tags:
+        - tag: scope
+          value: notice
+  graphs:
+    - uuid: 53426f8458854564b3a1a033c13825c3
+      name: 'Delta UPS: Bateria: carga e autonomia'
+      ymin_type_1: FIXED
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 1A7C11
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.capacity
+        - sortorder: '1'
+          color: 2774A4
+          yaxisside: RIGHT
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.runtime
+    - uuid: 16cceba3d46144eca0835f58ae6fa7a3
+      name: 'Delta UPS: Bateria: tensão e corrente'
+      graph_items:
+        - color: F63100
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.voltage
+        - sortorder: '1'
+          color: A54F10
+          yaxisside: RIGHT
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.current
