@@ -1,4 +1,4 @@
-# Delta UPS by SNMP (versão enxuta): template para Zabbix 7.0
+# Delta UPS by SNMP 
 
 Template para nobreaks Delta com placa **Mini SNMP IPv6** (ou SNMP IPv6 / InsightPower), testado na linha **RT Gen2 5/6/8/10 kVA** (ex.: `UPS103R2RT2N035`).
 
