@@ -4,7 +4,7 @@ Template para nobreaks Delta com placa **Mini SNMP IPv6** (ou SNMP IPv6 / Insigh
 
 Coleta só o essencial: estado da bateria, valores nominais de tensão e frequência e identificação do equipamento.
 
-- Arquivo: `template_delta_ups_snmp_enxuto.yaml`
+- Arquivo: `template_delta_ups_snmpv1`
 - Nome do template no Zabbix: **Delta UPS by SNMP**
 - Grupo: `Templates/Power`
 - Versão do Zabbix: 7.0 (validado por importação no 7.0.23)
