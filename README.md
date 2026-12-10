@@ -72,7 +72,7 @@ Se a versão completa do template já estiver instalada, importe o arquivo enxut
 
 ## Teste rápido via SNMP
 
-Do servidor/proxy Zabbix:
+Do proxy Zabbix ou terminal linux:
 
 ```bash
 # identificação: deve retornar fabricante, modelo e firmware
