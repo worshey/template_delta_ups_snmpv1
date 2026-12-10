@@ -1,0 +1,342 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: 3dcd5bbe90534f9e8eb5c2d53756af63
+      name: Templates/Power
+  templates:
+    - uuid: 8805fa25d2044b76ad9a870adbd8387b
+      template: 'Delta UPS by SNMP'
+      name: 'Delta UPS by SNMP'
+      description: |
+        Template para nobreaks Delta (linha RT Gen2 5/6/8/10 kVA, ex.: UPS103R2RT2N035) com placa Mini SNMP IPv6 / SNMP IPv6 (InsightPower).
+        
+        Versão enxuta: autonomia, carga e temperatura da bateria; valores nominais de tensão e frequência (entrada/saída); identificação (fabricante, modelo, nome, firmware do nobreak e da placa).
+        
+        Usa somente a UPS-MIB padrão (RFC1628, 1.3.6.1.2.1.33) com OIDs numéricos: NÃO é preciso instalar arquivos MIB no Zabbix server/proxy.
+        
+        Configuração:
+        1. Na placa SNMP do nobreak: habilite SNMP, cadastre o IP do Zabbix server/proxy em "SNMP Access" e defina a community.
+        2. No Zabbix: host com interface SNMP (porta 161), SNMPv2, community {$SNMP_COMMUNITY}.
+        3. Vincule este template e ajuste as macros se necessário.
+        
+        Frequências nominais vêm do agente em 0,1 Hz e são convertidas por pré-processamento.
+        
+        MIBs usadas: UPS-MIB (RFC1628).
+        Versão do Zabbix: 7.0.
+      groups:
+        - name: Templates/Power
+      items:
+        - uuid: cf2778afd79647d0ad5fcc8d94ac3cf5
+          name: 'Bateria: carga'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.4.0]'
+          key: ups.battery.capacity
+          value_type: FLOAT
+          units: '%'
+          description: |
+            MIB: UPS-MIB
+            upsEstimatedChargeRemaining: carga estimada restante, em % da capacidade total.
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 8472fba3eecc4541baad07a15c839c6f
+              expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.WARN}'
+              name: 'Delta UPS: Carga da bateria baixa'
+              event_name: 'Delta UPS: Carga da bateria baixa (< {$UPS.BATTERY.CAPACITY.MIN.WARN}%)'
+              opdata: 'Carga atual: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Normal logo após uma queda de energia enquanto a bateria recarrega. Se persistir com o nobreak em rede, verifique carregador/baterias.'
+              dependencies:
+                - name: 'Delta UPS: Carga da bateria criticamente baixa'
+                  expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+              tags:
+                - tag: scope
+                  value: capacity
+            - uuid: 4778b30b9c91454eb254a2a226f55f3a
+              expression: 'last(/Delta UPS by SNMP/ups.battery.capacity)<{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+              name: 'Delta UPS: Carga da bateria criticamente baixa'
+              event_name: 'Delta UPS: Carga da bateria criticamente baixa (< {$UPS.BATTERY.CAPACITY.MIN.CRIT}%)'
+              opdata: 'Carga atual: {ITEM.LASTVALUE1}'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: 40729779e40445d0b662df90f2fc33df
+          name: 'Bateria: autonomia estimada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.3.0]'
+          key: ups.battery.runtime
+          units: s
+          description: |
+            MIB: UPS-MIB
+            upsEstimatedMinutesRemaining: autonomia estimada com a carga atual (convertida de minutos para segundos).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '60'
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 3501f2787d494e7d9e1f14b30b780844
+              expression: 'max(/Delta UPS by SNMP/ups.battery.runtime,{$TIME.PERIOD})<{$UPS.BATTERY.RUNTIME.MIN.WARN}'
+              name: 'Delta UPS: Autonomia estimada baixa'
+              event_name: 'Delta UPS: Autonomia estimada baixa (< {$UPS.BATTERY.RUNTIME.MIN.WARN}s por {$TIME.PERIOD})'
+              opdata: 'Autonomia: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Com a carga atual, a autonomia estimada está abaixo do mínimo. Reduza a carga ou verifique as baterias.'
+              tags:
+                - tag: scope
+                  value: capacity
+        - uuid: d630c06591d9477f95dc1909dc7746f9
+          name: 'Bateria: temperatura'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.2.7.0]'
+          key: ups.battery.temperature
+          value_type: FLOAT
+          units: °C
+          description: |
+            MIB: UPS-MIB
+            upsBatteryTemperature: temperatura ambiente na bateria ou próxima a ela.
+          tags:
+            - tag: component
+              value: battery
+          triggers:
+            - uuid: 8c6380a2115143edb574c4142fe0ed4f
+              expression: 'min(/Delta UPS by SNMP/ups.battery.temperature,{$TIME.PERIOD})>{$UPS.BATTERY.TEMP.MAX.WARN}'
+              name: 'Delta UPS: Temperatura da bateria alta'
+              event_name: 'Delta UPS: Temperatura da bateria alta (> {$UPS.BATTERY.TEMP.MAX.WARN}°C por {$TIME.PERIOD})'
+              opdata: 'Temperatura: {ITEM.LASTVALUE1}'
+              priority: AVERAGE
+              description: 'Temperatura elevada reduz a vida útil das baterias. O manual indica derating acima de 40°C.'
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: ea7d933466314557af8b62902409312a
+          name: 'Nominal: frequência de entrada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.2.0]'
+          key: ups.config.input.frequency
+          delay: 1h
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsConfigInputFreq (0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 90d817051bd9409c97d7616bf1805d57
+          name: 'Nominal: tensão de entrada'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.1.0]'
+          key: ups.config.input.voltage
+          delay: 1h
+          units: V
+          description: |
+            MIB: UPS-MIB
+            upsConfigInputVoltage.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 721117a28f7040168d2432472c601211
+          name: 'Nominal: frequência de saída'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.4.0]'
+          key: ups.config.output.frequency
+          delay: 1h
+          value_type: FLOAT
+          units: Hz
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputFreq (0,1 Hz).
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: d038c4f729044e6ea0f78404eb17a670
+          name: 'Nominal: tensão de saída'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.9.3.0]'
+          key: ups.config.output.voltage
+          delay: 1h
+          units: V
+          description: |
+            MIB: UPS-MIB
+            upsConfigOutputVoltage.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: config
+        - uuid: 218a03a689f34683ab4214e690b7b97a
+          name: 'Firmware da placa SNMP'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.4.0]'
+          key: ups.ident.agent_firmware
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentAgentSoftwareVersion: versão de firmware da placa de gerenciamento.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 63b90b4356804ac7a0d8d29cca6d66e9
+          name: 'Firmware do nobreak'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.3.0]'
+          key: ups.ident.firmware
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentUPSSoftwareVersion: versão de firmware do nobreak.
+          inventory_link: SOFTWARE
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 0d6c2658bb064051932c4792648e9b7f
+          name: Fabricante
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.1.0]'
+          key: ups.ident.manufacturer
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentManufacturer: nome do fabricante do nobreak.
+          inventory_link: VENDOR
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 40385bf849424fdea64c5fc2f8351860
+          name: Modelo
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.2.0]'
+          key: ups.ident.model
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentModel: modelo do nobreak.
+          inventory_link: MODEL
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+        - uuid: 5fcd0fea18bb4ceca6579ef298249ce5
+          name: 'Nome do nobreak'
+          type: SNMP_AGENT
+          snmp_oid: 'get[1.3.6.1.2.1.33.1.1.5.0]'
+          key: ups.ident.name
+          delay: 1h
+          value_type: CHAR
+          trends: '0'
+          description: |
+            MIB: UPS-MIB (RFC1628)
+            upsIdentName: nome atribuído ao nobreak.
+          preprocessing:
+            - type: DISCARD_UNCHANGED_HEARTBEAT
+              parameters:
+                - 1d
+          tags:
+            - tag: component
+              value: inventory
+      tags:
+        - tag: class
+          value: hardware
+        - tag: target
+          value: delta
+        - tag: target
+          value: ups
+      macros:
+        - macro: '{$TIME.PERIOD}'
+          value: 5m
+          description: 'Janela usada nas triggers de média/mínimo (carga, tensão, frequência, temperatura, autonomia).'
+        - macro: '{$UPS.BATTERY.CAPACITY.MIN.CRIT}'
+          value: '25'
+          description: 'Carga mínima da bateria (%) para alerta alto.'
+        - macro: '{$UPS.BATTERY.CAPACITY.MIN.WARN}'
+          value: '50'
+          description: 'Carga mínima da bateria (%) para alerta médio.'
+        - macro: '{$UPS.BATTERY.RUNTIME.MIN.WARN}'
+          value: '600'
+          description: 'Autonomia mínima estimada, em segundos.'
+        - macro: '{$UPS.BATTERY.TEMP.MAX.WARN}'
+          value: '40'
+          description: 'Temperatura máxima da bateria (°C).'
+      dashboards:
+        - uuid: 429f52ac017646e3ba6db7d95bdf3ecc
+          name: 'Delta UPS: Visão geral'
+          pages:
+            - name: 'Visão geral'
+              widgets:
+                - type: graph
+                  name: 'Bateria: carga e autonomia'
+                  width: '72'
+                  height: '6'
+                  fields:
+                    - type: GRAPH
+                      name: graphid.0
+                      value:
+                        host: 'Delta UPS by SNMP'
+                        name: 'Delta UPS: Bateria: carga e autonomia'
+                    - type: STRING
+                      name: reference
+                      value: DLUPA
+  graphs:
+    - uuid: 53426f8458854564b3a1a033c13825c3
+      name: 'Delta UPS: Bateria: carga e autonomia'
+      ymin_type_1: FIXED
+      graph_items:
+        - drawtype: BOLD_LINE
+          color: 1A7C11
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.capacity
+        - sortorder: '1'
+          color: 2774A4
+          yaxisside: RIGHT
+          item:
+            host: 'Delta UPS by SNMP'
+            key: ups.battery.runtime
